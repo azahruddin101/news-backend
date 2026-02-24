@@ -171,6 +171,7 @@ exports.captureUserLocation = async (req, res) => {
 exports.getNearAds = async (req, res) => {
     try {
         const { lat, lng } = req.query;
+        const now = new Date();
 
         let longitude = lng ? parseFloat(lng) : null;
         let latitude = lat ? parseFloat(lat) : null;
@@ -181,13 +182,36 @@ exports.getNearAds = async (req, res) => {
             latitude = req.user.lastLocation.coordinates[1];
         }
 
-        // Fallback gracefully if location is still missing
+        // Fallback: If no location provided, return random active ads as global ads
         if (latitude === null || longitude === null) {
+            const globalAds = await Ad.aggregate([
+                {
+                    $match: {
+                        status: 'ACTIVE',
+                        startTime: { $lte: now },
+                        endTime: { $gt: now }
+                    }
+                },
+                { $sample: { size: 1 } },
+                {
+                    $project: {
+                        _id: 0,
+                        adId: "$_id",
+                        posterUrl: 1,
+                        metadata: 1,
+                        title: "$metadata.title",
+                        description: "$metadata.description",
+                        ctaLink: "$metadata.ctaLink",
+                        isGlobal: { $literal: true }
+                    }
+                }
+            ]);
+
             return res.status(200).json({
                 success: true,
-                count: 0,
-                data: [],
-                message: 'No location provided and no fallback available'
+                count: globalAds.length,
+                data: globalAds,
+                message: globalAds.length > 0 ? 'Returning global ads' : 'No active ads found'
             });
         }
 
@@ -195,8 +219,6 @@ exports.getNearAds = async (req, res) => {
         if (isNaN(latitude) || isNaN(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
             return res.status(400).json({ success: false, message: 'Invalid coordinates' });
         }
-
-        const now = new Date();
 
         /**
          * Filtering Rules:
@@ -239,8 +261,11 @@ exports.getNearAds = async (req, res) => {
                     _id: 0,
                     adId: "$_id",
                     posterUrl: 1,
+                    metadata: 1,
                     title: "$metadata.title",
+                    description: "$metadata.description",
                     ctaLink: "$metadata.ctaLink",
+                    distanceInKm: 1,
                     distanceKm: { $round: ["$distanceInKm", 2] },
                     remainingTimeBeforeExpiry: {
                         days: { $floor: { $divide: ["$remainingTimeMs", 86400000] } },
